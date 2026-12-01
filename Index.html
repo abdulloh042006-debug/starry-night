@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Starry Night - ASCII</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #060b19;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        #canvas {
+            font-size: 11px;
+            line-height: 11px;
+            letter-spacing: 2px;
+            white-space: pre;
+            user-select: none;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas"></div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const cols = 110;
+        const rows = 48;
+        let time = 0;
+
+        // Osmondagi girdoblar (Swirls) koordinatalari
+        const swirls = [
+            { x: 48, y: 15, r: 16, speed: 1.5 },
+            { x: 68, y: 19, r: 11, speed: -1.8 },
+            { x: 30, y: 10, r: 9, speed: 1.2 }
+        ];
+
+        // Yulduzlar va Oy koordinatalari
+        const stars = [
+            { x: 14, y: 16, r: 3.5 },
+            { x: 37, y: 24, r: 5.5 },
+            { x: 54, y: 6, r: 3.0 },
+            { x: 76, y: 8, r: 3.2 },
+            { x: 24, y: 6, r: 2.5 }
+        ];
+        const moon = { x: 94, y: 9, r: 7.5 };
+
+        function render() {
+            let output = '';
+
+            for (let y = 0; y < rows; y++) {
+                let rowStr = '';
+                for (let x = 0; x < cols; x++) {
+                    let char = ' ';
+                    let color = '#1e3a8a';
+
+                    // 1. Shamol oqimi va girdoblar (Vortex/Swirl)
+                    let vx = Math.sin(y * 0.18 + time) * 1.5;
+                    let vy = Math.cos(x * 0.1 + time) * 0.8;
+
+                    swirls.forEach(s => {
+                        const dx = x - s.x;
+                        const dy = (y - s.y) * 2; // ASCII nisbatini to'g'rilash
+                        const dist = Math.sqrt(dx * dx + dy * dy);
+                        if (dist < s.r) {
+                            const force = (1 - dist / s.r) * s.speed;
+                            vx += -dy * force * 0.25;
+                            vy += dx * force * 0.25;
+                        }
+                    });
+
+                    const angle = Math.atan2(vy, vx);
+                    const speed = Math.sqrt(vx * vx + vy * vy);
+
+                    // Oqim yo'nalishiga qarab ASCII belgi tanlash
+                    if (Math.abs(angle) < 0.4 || Math.abs(angle) > 2.7) char = '-';
+                    else if (angle > 0.4 && angle < 1.1) char = '\\';
+                    else if (angle >= 1.1 && angle <= 2.0) char = '|';
+                    else if (angle > 2.0 && angle <= 2.7) char = '/';
+                    else if (angle < -0.4 && angle > -1.1) char = '/';
+                    else if (angle <= -1.1 && angle >= -2.0) char = '|';
+                    else char = '\\';
+
+                    // Girdob ranglari (Van Gog ko'k va moviy tuslari)
+                    if (speed > 2.2) {
+                        color = '#93c5fd';
+                        char = (x + Math.floor(time * 5)) % 2 === 0 ? '(' : ')';
+                    } else if (speed > 1.4) {
+                        color = '#3b82f6';
+                    } else {
+                        color = '#1d4ed8';
+                    }
+
+                    // 2. Yulduzlar (Miltillovchi effekt bilan)
+                    stars.forEach(st => {
+                        const dx = x - st.x;
+                        const dy = (y - st.y) * 2;
+                        const dist = Math.sqrt(dx * dx + dy * dy);
+                        const pulse = Math.sin(time * 3 + st.x) * 0.6;
+                        if (dist < st.r + pulse) {
+                            if (dist < st.r * 0.45) {
+                                char = '@';
+                                color = '#fef08a';
+                            } else {
+                                char = (x + y) % 2 === 0 ? '*' : '+';
+                                color = '#fde047';
+                            }
+                        }
+                    });
+
+                    // 3. Yarim Oy (O'ng yuqori burchakda)
+                    const mdx = x - moon.x;
+                    const mdy = (y - moon.y) * 2;
+                    const mdist = Math.sqrt(mdx * mdx + mdy * mdy);
+                    const innerDist = Math.sqrt((mdx + 2.8) * (mdx + 2.8) + (mdy + 1) * (mdy + 1));
+                    if (mdist < moon.r && innerDist > moon.r * 0.72) {
+                        char = '#';
+                        color = '#facc15';
+                    } else if (mdist < moon.r + 2.5) {
+                        char = '.';
+                        color = '#fef08a';
+                    }
+
+                    // 4. Tog'lar va qishloq (Pastki qism)
+                    const hillY = 36 + Math.sin(x * 0.08) * 2.5 + Math.cos(x * 0.2) * 1.2;
+                    if (y > hillY) {
+                        char = y > 41 ? '=' : '~';
+                        color = y > 41 ? '#0f172a' : '#1e293b';
+                        // Qishloq chiroqlari
+                        if (y > 41 && (x * y + x) % 37 === 0) {
+                            char = '■';
+                            color = '#fbbf24';
+                        }
+                    }
+
+                    // 5. Chap tarafdagi Sarv daraxti (Cypress tree)
+                    const treeCenter = 18 + Math.sin(y * 0.25 + time * 0.8) * 1.2;
+                    const treeWidth = (y - 6) * 0.22;
+                    if (y >= 7 && Math.abs(x - treeCenter) < treeWidth) {
+                        char = (x + y) % 2 === 0 ? '|' : '{';
+                        color = '#090d16';
+                    }
+
+                    rowStr += `<span style="color:${color}">${char}</span>`;
+                }
+                output += rowStr + '\n';
+            }
+
+            canvas.innerHTML = output;
+            time += 0.06;
+            requestAnimationFrame(render);
+        }
+
+        render();
+    </script>
+</body>
+</html>
