@@ -1,161 +1,921 @@
 <!DOCTYPE html>
 <html lang="uz">
 <head>
-    <meta charset="UTF-8">
-    <title>Yulduzli Tun Animatsiyasi</title>
-    <style>
-        body {
-            margin: 0;
-            overflow: hidden;
-            background-color: #0b132b;
-        }
-        canvas {
-            display: block;
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Yulduzli Tun — Animatsiyali ASCII Masterpiece</title>
+
+  <!-- Font: JetBrains Mono (Ultra-Crisp ASCII Glyphs) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      background: #02040a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Toza, buzilishsiz maksimal o'lchamli asar maydoni */
+    #canvasWrapper {
+      position: relative;
+      width: min(100vw, calc(100dvh * 1.26));
+      height: min(100dvh, calc(100vw / 1.26));
+      background: #040814;
+      overflow: hidden;
+    }
+
+    /* Kanvasning aniq pikselli render qilinishi */
+    #asciiCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
 </head>
 <body>
-    <canvas id="starryCanvas"></canvas>
+  <div id="canvasWrapper">
+    <canvas id="asciiCanvas"></canvas>
+  </div>
 
-    <script>
-        const canvas = document.getElementById('starryCanvas');
-        const ctx = canvas.getContext('2d');
+  <!-- =========================================================================
+       ASOSIY SKRIPT: Yulduzli Tun WebGL GPU ASCII Dvigateli + Canvas 2D Zaxira
+       ========================================================================= -->
+  <script>
+    (function () {
+      'use strict';
 
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
+      // -----------------------------------------------------------------------
+      // 1. HOLAT (STATE) VA KONFIGURATSIYA — ULTRA HD 240 & 1.0x TEZLIK
+      // -----------------------------------------------------------------------
+      const state = {
+        playing: true,
+        time: 0,
+        speed: 1.0,                   // 1x animatsiya tezligi
+        cols: 240,                    // Ultra HD (240 ustun) aniqlik
+        rows: 114,
+        paletteMode: 0,               // 0: Asl Van Gog ranglari
+        bgTint: 0.22,                 // Moybo'yoq chuqurlik foni
+        pointer: { x: -2.0, y: -2.0, vx: 0, vy: 0, strength: 0 },
+        lastFrameTime: performance.now()
+      };
 
-        const colors = ['#1d3557', '#457b9d', '#a8dadc', '#f1faee', '#ffb703', '#fb8500'];
-        const particles = [];
-        const particleCount = 1200;
+      // DOM elementlar
+      const canvas = document.getElementById('asciiCanvas');
+      const canvasWrapper = document.getElementById('canvasWrapper');
 
-        // Yulduzlar va oy koordinatalari
-        const stars = [
-            { x: canvas.width * 0.85, y: canvas.height * 0.2, r: 45, color: '#ffb703', isMoon: true },
-            { x: canvas.width * 0.35, y: canvas.height * 0.6, r: 28, color: '#f1faee' },
-            { x: canvas.width * 0.7, y: canvas.height * 0.25, r: 20, color: '#ffb703' },
-            { x: canvas.width * 0.2, y: canvas.height * 0.2, r: 18, color: '#fb8500' },
-            { x: canvas.width * 0.15, y: canvas.height * 0.5, r: 15, color: '#f1faee' }
-        ];
+      // -----------------------------------------------------------------------
+      // 3. YO'NALISHLI MONOSPACE ASCII GLYPH ATLASINI YARATISH (1024 x 256)
+      // -----------------------------------------------------------------------
+      // 4 qator = 4 cho'tka yo'nalishi:
+      //   Qator 0: Gorizontal oqimlar (- ~ =)
+      //   Qator 1: Diagonal '/' oqimlar (/ 7 z)
+      //   Qator 2: Vertikal '|' chiziqlar (sarv daraxti, cherkov minorasi: | ! I)
+      //   Qator 3: Diagonal '\' oqimlar (\ L v)
+      // 16 ustun = yorqinlik / bo'yoq qalinligi darajalari (0..15)
+      const ASCII_ROWS = [
+        ['.', ':', '-', '~', '=', '+', 'c', 'o', 's', '*', 'x', 'O', '%', '#', '&', '@'],
+        ['.', ',', "'", '/', '7', 'z', 'r', 's', 'v', '*', 'Z', 'S', '%', '#', '&', '@'],
+        ['.', ':', ';', '!', '|', 'i', 'l', 't', 'I', 'T', 'H', 'M', '%', '#', '&', '@'],
+        ['.', '`', ',', '\\', 'L', 'v', 'y', 'k', 'x', '*', 'Y', 'K', '%', '#', '&', '@']
+      ];
 
-        class BrushStroke {
-            constructor() {
-                this.reset();
+      function createGlyphAtlasCanvas() {
+        const atlas = document.createElement('canvas');
+        atlas.width = 1024;   // 16 ustun * 64px (2 ning darajasi - WebGL uchun mukammal)
+        atlas.height = 256;   // 4 qator * 64px
+        const ctx = atlas.getContext('2d');
+
+        ctx.clearRect(0, 0, atlas.width, atlas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        // Tiniq va qalin monospace shrift
+        ctx.font = '800 50px "JetBrains Mono", "Fira Code", "Consolas", monospace';
+
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 16; c++) {
+            const ch = ASCII_ROWS[r][c];
+            const cx = c * 64 + 32;
+            const cy = r * 64 + 34;
+            ctx.fillText(ch, cx, cy);
+          }
+        }
+        return atlas;
+      }
+
+      // -----------------------------------------------------------------------
+      // 4. WEBGL SHADERLAR (YULDUZLI TUN — PROTSEDURAL VAN GOG MOYBO'YOQ + ASCII)
+      // -----------------------------------------------------------------------
+      const VERTEX_SHADER_SRC = `
+        attribute vec2 a_pos;
+        varying vec2 v_uv;
+        void main() {
+          v_uv = a_pos * 0.5 + 0.5;
+          gl_Position = vec4(a_pos, 0.0, 1.0);
+        }
+      `;
+
+      const FRAGMENT_SHADER_SRC = `
+        precision highp float;
+
+        varying vec2 v_uv;
+
+        uniform sampler2D u_atlas;
+        uniform vec2 u_grid;          // (cols, rows)
+        uniform float u_time;         // Animatsiya vaqti
+        uniform float u_palette;      // 0..3 rang rejimi
+        uniform float u_bgTint;       // Fon moybo'yoq intensivligi
+        uniform vec4 u_pointer;       // xy = sichqoncha UV, z = kuch, w = vaqt
+
+        // --- Deterministik shovqin va FBM funksiyalari ---
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+          for (int i = 0; i < 4; i++) {
+            v += a * vnoise(p);
+            p = rot * p * 2.02;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        // --- Osmon shamol oqimi uchun analitik oqim funksiyasi (Streamfunction) ---
+        // Bu funksiya kontur chiziqlari Van Gogning mashhur qo'sh girdobini aniq hosil qiladi
+        float skyStream(vec2 p, float t) {
+          // Asosiy chapdan o'ngga to'lqinlanuvchi tungi shamol
+          float psi = p.y * 3.85
+            + 0.24 * sin(p.x * 5.4 - 0.55)
+            + 0.09 * sin(p.x * 11.0 + p.y * 3.0);
+
+          // 1-asosiy katta markaziy girdob (u=0.47, v=0.68)
+          vec2 s1 = vec2(0.47, 0.68);
+          vec2 d1 = (p - s1) * vec2(1.0, 1.12);
+          float r1 = length(d1);
+          float ang1 = atan(d1.y, d1.x);
+          psi += 2.35 * exp(-r1 * r1 * 17.5);
+          // Markaziy spiral buralishi
+          psi += 0.30 * exp(-r1 * r1 * 24.0) * sin(ang1 * 2.0 - r1 * 20.0 - t * 1.15);
+
+          // 2-qarshi yo'nalishli pastki-o'ng girdob (u=0.675, v=0.565)
+          vec2 s2 = vec2(0.675, 0.565);
+          vec2 d2 = (p - s2) * vec2(1.0, 1.15);
+          float r2 = length(d2);
+          float ang2 = atan(d2.y, d2.x);
+          psi -= 1.65 * exp(-r2 * r2 * 36.0);
+          psi += 0.22 * exp(-r2 * r2 * 45.0) * sin(ang2 * 2.0 + r2 * 24.0 + t * 1.35);
+
+          // 3-yuqori chap kichik oqim to'lqini
+          vec2 s3 = vec2(0.28, 0.80);
+          vec2 d3 = (p - s3) * vec2(1.0, 1.2);
+          psi += 0.55 * exp(-dot(d3, d3) * 42.0);
+
+          // Interaktiv sichqoncha / teginish girdobi
+          if (u_pointer.z > 0.001) {
+            vec2 dp = (p - u_pointer.xy) * vec2(1.26, 1.0);
+            float rp = dot(dp, dp);
+            psi += 1.15 * u_pointer.z * exp(-rp * 55.0);
+          }
+
+          return psi;
+        }
+
+        // --- Yulduz va uning konsentrik aylanuvchi nurlanish halqasi ---
+        // qaytadi: vec4(rgb_color, blend_alpha)
+        vec4 evalStar(
+          vec2 p,
+          vec2 center,
+          float radius,
+          vec3 coreCol,
+          vec3 haloCol,
+          float phaseOffset,
+          float t,
+          inout float strokeAngle,
+          inout float isStarRegion
+        ) {
+          vec2 d = (p - center) * vec2(1.26, 1.0);
+          float r = length(d);
+          if (r > radius * 1.7) return vec4(0.0);
+
+          float ang = atan(d.y, d.x);
+          float pulse = 1.0 + 0.055 * sin(t * 1.8 + phaseOffset);
+          float rr = r / pulse;
+
+          // Konsentrik aylanuvchi Van Gog cho'tka halqalari
+          float ringWave = 0.5 + 0.5 * sin(rr * (44.0 / (radius * 10.0)) - t * 1.6 + phaseOffset);
+          float dashWave = 0.5 + 0.5 * sin(ang * (7.0 + floor(radius * 60.0)) + t * (1.2 + 0.3 * sin(phaseOffset)) + rr * 18.0);
+
+          float core = smoothstep(radius * 0.44, radius * 0.08, rr);
+          float innerHalo = smoothstep(radius * 0.92, radius * 0.25, rr);
+          float outerHalo = smoothstep(radius * 1.55, radius * 0.45, rr);
+
+          // Halqa ichida cho'tka yo'nalishi yulduz atrofida aylanma (tangensial) bo'ladi
+          if (outerHalo > 0.15) {
+            float tangentAng = ang + 1.5707963;
+            strokeAngle = mix(strokeAngle, tangentAng, smoothstep(0.15, 0.55, outerHalo));
+            isStarRegion = max(isStarRegion, outerHalo);
+          }
+
+          vec3 col = mix(haloCol * (0.72 + 0.28 * ringWave), coreCol, clamp(core * 1.15, 0.0, 1.0));
+          // Halqa orasidagi engil ko'k-oltin bo'linishlar
+          float alpha = outerHalo * (0.48 + 0.52 * mix(ringWave, dashWave, 0.45));
+          alpha = clamp(alpha + innerHalo * 0.65 + core * 0.95, 0.0, 1.0);
+
+          return vec4(col, alpha);
+        }
+
+        // --- Asosiy Yarim Oy (Yuqori o'ng burchak: u=0.895, v=0.875) ---
+        vec4 evalMoon(vec2 p, float t, inout float strokeAngle, inout float isStarRegion) {
+          vec2 center = vec2(0.895, 0.875);
+          vec2 d = (p - center) * vec2(1.26, 1.0);
+          float r = length(d);
+          float maxR = 0.23;
+          if (r > maxR) return vec4(0.0);
+
+          float ang = atan(d.y, d.x);
+          float pulse = 1.0 + 0.03 * sin(t * 1.1);
+          float rr = r / pulse;
+
+          // Konsentrik aylanuvchi sariq-qaymoqrang halqalar
+          float rings = 0.5 + 0.5 * sin(rr * 88.0 - t * 1.4);
+          float dashes = 0.5 + 0.5 * sin(ang * 14.0 + t * 0.75 + rr * 14.0);
+          float haloMask = smoothstep(0.215, 0.06, rr);
+
+          if (haloMask > 0.1) {
+            strokeAngle = mix(strokeAngle, ang + 1.5707963, smoothstep(0.1, 0.45, haloMask));
+            isStarRegion = max(isStarRegion, haloMask);
+          }
+
+          // Tashqi halqa rangi: firuza-sariq -> limon sariq -> issiq krem
+          vec3 outerGold = vec3(0.95, 0.85, 0.34);
+          vec3 paleLemon = vec3(1.00, 0.96, 0.66);
+          vec3 richOrange = vec3(0.98, 0.66, 0.10);
+          vec3 brightAmber = vec3(1.00, 0.81, 0.20);
+
+          vec3 col = mix(outerGold, paleLemon, smoothstep(0.18, 0.075, rr));
+          col *= (0.82 + 0.22 * rings);
+
+          // Oyning ichki yorqin doirasi
+          float moonDisc = smoothstep(0.088, 0.070, rr);
+          // Yarim oy shaklini chiqarish uchun chap-yuqoridan siljigan qism
+          vec2 cutPos = d - vec2(-0.024, 0.022);
+          float cutDisc = smoothstep(0.056, 0.044, length(cutPos));
+          float crescent = clamp(moonDisc - cutDisc * 0.95, 0.0, 1.0);
+
+          // Yarim oyning olovrang-oltin tanasi va ichki och sariq yog'dusi
+          col = mix(col, paleLemon * 1.05, moonDisc * 0.75);
+          col = mix(col, mix(richOrange, brightAmber, 0.4 + 0.6 * dashes), crescent * 0.95);
+
+          float alpha = haloMask * (0.58 + 0.42 * mix(rings, dashes, 0.4));
+          alpha = clamp(alpha + moonDisc * 0.95, 0.0, 1.0);
+
+          return vec4(col, alpha);
+        }
+
+        // --- Tog' tizmalari balandlik funksiyalari ---
+        float backHillHeight(float u) {
+          return 0.255
+            + 0.055 * sin(u * 6.2 - 1.35)
+            + 0.032 * sin(u * 13.5 + 0.4)
+            + 0.145 * smoothstep(0.58, 1.02, u);
+        }
+
+        float frontHillHeight(float u) {
+          return 0.165
+            + 0.045 * sin(u * 7.8 + 0.9)
+            + 0.024 * cos(u * 17.0 - 0.5)
+            + 0.135 * smoothstep(0.70, 1.02, u);
+        }
+
+        // --- Qishloq uylari va baland cherkov minorasi (Saint-Remy) ---
+        vec4 evalVillage(vec2 p, float t, inout float strokeAngle) {
+          // Cherkov minorasi: u = 0.562, v = 0.04 .. 0.425
+          float steepleX = 0.562;
+          float spireMask = 0.0;
+          if (p.y > 0.04 && p.y < 0.435) {
+            // Yuqoriga qarab uchli ingichkalashuvchi shpil
+            float hNorm = clamp((p.y - 0.15) / 0.28, 0.0, 1.0);
+            float halfW = mix(0.014, 0.0018, pow(hNorm, 0.85));
+            if (p.y < 0.15) halfW = 0.017;
+            float dx = abs(p.x - steepleX);
+            if (dx < halfW) {
+              spireMask = 1.0;
+              strokeAngle = 1.5707963; // Vertikal chiziqlar '|'
+              // Chap tomoni oy nurida yorishgan, o'ng tomoni ko'k soyada
+              float side = smoothstep(halfW, -halfW, p.x - steepleX);
+              vec3 spireCol = mix(vec3(0.09, 0.17, 0.36), vec3(0.58, 0.78, 0.94), side * 0.88);
+              // Minora ustida kichik issiq oyna
+              if (p.y > 0.09 && p.y < 0.125 && dx < 0.005) {
+                spireCol = vec3(0.98, 0.80, 0.28);
+              }
+              return vec4(spireCol, 1.0);
             }
+          }
 
-            reset() {
-                this.x = Math.random() * canvas.width;
-                this.y = Math.random() * (canvas.height * 0.85);
-                this.speed = Math.random() * 1.5 + 0.5;
-                this.color = colors[Math.floor(Math.random() * colors.length)];
-                this.size = Math.random() * 3 + 1.5;
-                this.life = Math.random() * 100 + 50;
-            }
+          // Qishloq uylari klasteri (u: 0.37 .. 0.80, v: 0.0 .. 0.155)
+          if (p.x > 0.36 && p.x < 0.81 && p.y < 0.165) {
+            // Deterministik uylar panjarasi
+            float slotW = 0.038;
+            float idx = floor((p.x - 0.36) / slotW);
+            float lx = fract((p.x - 0.36) / slotW); // 0..1 uy ichida
+            float seed = hash21(vec2(idx, 7.13));
+            float houseH = 0.052 + 0.055 * seed;
+            float houseBase = 0.012 + 0.025 * hash21(vec2(idx, 19.4));
 
-            update() {
-                // O'rtadagi katta uyurma (vortex) harakati
-                const dx = this.x - canvas.width * 0.45;
-                const dy = this.y - canvas.height * 0.35;
-                const dist = Math.sqrt(dx * dx + dy * dy);
-                
-                let angle = Math.sin(this.x * 0.005) * Math.cos(this.y * 0.005) * Math.PI * 2;
-                
-                if (dist < 220) {
-                    angle = Math.atan2(dy, dx) + Math.PI / 2.2;
+            // Har bir katakda kichik uy va qiya tom
+            if (lx > 0.10 && lx < 0.90) {
+              float roofPeak = houseBase + houseH + 0.028 * (1.0 - abs(lx - 0.5) * 2.5);
+              if (p.y >= houseBase && p.y <= roofPeak) {
+                bool isRoof = p.y > (houseBase + houseH);
+                strokeAngle = isRoof ? (lx < 0.5 ? 0.78 : -0.78) : 1.5707963;
+
+                vec3 wallCol = mix(vec3(0.14, 0.24, 0.44), vec3(0.52, 0.71, 0.88), smoothstep(0.85, 0.15, lx));
+                vec3 roofCol = vec3(0.08, 0.13, 0.28);
+                vec3 col = isRoof ? roofCol : wallCol;
+
+                // Uylarning chetki qora-ko'k konturi (Van Gog uslubi)
+                if (lx < 0.16 || lx > 0.84 || abs(p.y - (houseBase + houseH)) < 0.006) {
+                  col *= 0.45;
                 }
 
-                this.x += Math.cos(angle) * this.speed;
-                this.y += Math.sin(angle) * this.speed;
-                this.life--;
-
-                if (this.life <= 0 || this.x < 0 || this.x > canvas.width || this.y < 0 || this.y > canvas.height * 0.85) {
-                    this.reset();
+                // Miltillovchi issiq oltin derazalar
+                if (!isRoof && p.y > houseBase + 0.012 && p.y < houseBase + houseH - 0.010) {
+                  float wx = fract(lx * 3.0);
+                  float wy = fract((p.y - houseBase) * 32.0);
+                  float winSeed = hash21(vec2(idx * 3.0 + floor(lx * 3.0), 3.7));
+                  if (winSeed > 0.42 && wx > 0.28 && wx < 0.72 && wy > 0.22 && wy < 0.78) {
+                    float flicker = 0.82 + 0.18 * sin(t * (2.5 + winSeed * 4.0) + idx * 5.0);
+                    col = vec3(1.0, 0.80, 0.26) * flicker;
+                  }
                 }
+                return vec4(col, 1.0);
+              }
+            }
+          }
+
+          return vec4(0.0);
+        }
+
+        // --- Old plandagi muhtasham Sarv Daraxti (Chap tomon) ---
+        vec4 evalCypress(vec2 p, float t, inout float strokeAngle) {
+          // Shamolda yumshoq tebranish (ildizi qimirlamaydi, uchi tebranadi)
+          float sway = (0.011 * sin(t * 1.45 + p.y * 4.2) + 0.005 * sin(t * 2.6 - p.y * 7.0)) * pow(p.y, 1.35);
+          float x = p.x - sway;
+          float y = p.y;
+
+          // 1. Asosiy baland olovsimon tana (y=0 dan y=1.0 eng tepagacha)
+          float mainCenter = 0.188 + 0.022 * sin(y * 5.2 + 0.6) - 0.018 * pow(y, 1.6);
+          float mainWidth = mix(0.115, 0.009, pow(clamp(y, 0.0, 1.0), 0.72));
+          mainWidth += 0.014 * sin(y * 19.0 + 1.2) * (1.0 - y * 0.55);
+          float dMain = abs(x - mainCenter) - mainWidth;
+
+          // 2. Chap yon olov tili (y: 0.0 .. 0.76)
+          float leftCenter = 0.135 - 0.018 * sin(y * 7.5) + 0.015 * y;
+          float leftH = smoothstep(0.77, 0.62, y);
+          float leftWidth = mix(0.068, 0.004, clamp(y / 0.76, 0.0, 1.0)) * leftH;
+          leftWidth += 0.008 * sin(y * 26.0) * leftH;
+          float dLeft = abs(x - leftCenter) - leftWidth;
+
+          // 3. O'ng pastki shoxcha (y: 0.0 .. 0.37)
+          float rightCenter = 0.255 + 0.062 * sin(y * 4.5);
+          float rightH = smoothstep(0.38, 0.24, y);
+          float rightWidth = mix(0.075, 0.005, clamp(y / 0.37, 0.0, 1.0)) * rightH;
+          float dRight = abs(x - rightCenter) - rightWidth;
+
+          // 4. Yuqori o'ng kichik olov shoxi (y: 0.25 .. 0.63)
+          float midRightCenter = 0.222 + 0.022 * sin(y * 9.0);
+          float midRightH = smoothstep(0.64, 0.52, y) * smoothstep(0.18, 0.28, y);
+          float midRightWidth = 0.026 * (1.0 - (y - 0.20) / 0.45) * midRightH;
+          float dMidRight = abs(x - midRightCenter) - max(midRightWidth, 0.0);
+
+          float d = min(min(dMain, dLeft), min(dRight, dMidRight));
+          // Qirralariga jonli bo'yoq tebranishi
+          d += 0.005 * sin(y * 45.0 + x * 30.0);
+
+          if (d < 0.0) {
+            // Daraxt ichidagi vertikal olovsimon cho'tka oqimi
+            float wave = sin(y * 14.0 + x * 28.0 + t * 0.45);
+            strokeAngle = 1.5707963 + 0.32 * cos(y * 10.0 + x * 20.0);
+
+            // Asl rasmdagi kabi to'q zaytun-yashil, qora-jigarrang va kuydirilgan sienna (qizg'ish-jigarrang) tolalar
+            float strand = sin((x - mainCenter) * 95.0 + sin(y * 12.0) * 2.8);
+            float warmVein = smoothstep(0.25, 0.85, strand) * smoothstep(0.75, 0.05, y);
+
+            vec3 deepShadow = vec3(0.055, 0.085, 0.075);
+            vec3 cypressGreen = vec3(0.13, 0.26, 0.16);
+            vec3 burntSienna = vec3(0.46, 0.21, 0.11);
+            vec3 moonRim = vec3(0.22, 0.42, 0.62);
+
+            vec3 col = mix(deepShadow, cypressGreen, 0.45 + 0.45 * (0.5 + 0.5 * wave));
+            col = mix(col, burntSienna, warmVein * 0.72);
+
+            // O'ng chetida Venera yulduzidan tushgan engil ko'kimtir nur qirrasi
+            float rightEdge = smoothstep(-0.028, -0.002, d) * smoothstep(mainCenter, mainCenter + 0.04, x);
+            col = mix(col, moonRim, rightEdge * 0.55);
+
+            return vec4(col, 1.0);
+          }
+          return vec4(0.0);
+        }
+
+        // --- Rang palitrasini tanlangan rejimga moslash ---
+        vec3 applyPalette(vec3 col, float mode) {
+          if (mode < 0.5) {
+            // 0: Asl Van Gog moybo'yoq ranglari (tabiiy va boy)
+            return col;
+          } else if (mode < 1.5) {
+            // 1: Yorqin Impasto (yuqori kontrast va to'yinganlik)
+            float l = dot(col, vec3(0.299, 0.587, 0.114));
+            vec3 sat = mix(vec3(l), col, 1.32);
+            return pow(clamp(sat * 1.08, 0.0, 1.0), vec3(0.95));
+          } else if (mode < 2.5) {
+            // 2: Kechki Neon (tungi biolyuminessent effekt)
+            vec3 neon = pow(clamp(col, 0.0, 1.0), vec3(0.88));
+            neon.b *= 1.18;
+            neon.r *= 1.06;
+            neon.g *= 1.04;
+            return clamp(neon * 1.12, 0.0, 1.0);
+          } else {
+            // 3: Klassik Terminal Yashil (Retro Monoxrom ASCII)
+            float l = dot(col, vec3(0.299, 0.587, 0.114));
+            return vec3(l * 0.25, pow(l, 0.85) * 1.15, l * 0.42);
+          }
+        }
+
+        // --- Barcha qatlamlarni birlashtiruvchi asosiy rasm funksiyasi ---
+        void evaluatePainting(vec2 p, float t, out vec3 outColor, out float outAngle, out float outWeight) {
+          // 1. OSMON OQIMI VA QO'SH GIRDOB
+          float eps = 0.004;
+          float psi  = skyStream(p, t);
+          float psiX = skyStream(p + vec2(eps, 0.0), t);
+          float psiY = skyStream(p + vec2(0.0, eps), t);
+
+          // Oqim tezligi vektori (streamfunction curl'i): cho'tka aynan shu yo'nalishda yotadi!
+          vec2 vel = vec2((psiY - psi) / eps, -(psiX - psi) / eps);
+          float speedMag = length(vel);
+          float angle = atan(vel.y, vel.x);
+
+          // Oqim bo'ylab uzlukli moybo'yoq cho'tkalari animatsiyasi
+          vec2 flowCoord = p * 9.0 - normalize(vel + vec2(0.0001)) * (t * 0.65);
+          float brushNoise = fbm(flowCoord);
+
+          // Qalin lentasimon Van Gog cho'tka chiziqlari
+          float ribbon = sin(psi * 25.0 + brushNoise * 2.8);
+          float dash = 0.5 + 0.5 * sin(dot(p, normalize(vel + vec2(0.0001))) * 58.0 - t * 2.4 + brushNoise * 4.5);
+
+          // Asl Van Gog ko'k osmon palitrasi
+          vec3 prussian   = vec3(0.055, 0.135, 0.34);
+          vec3 cobalt     = vec3(0.13,  0.30,  0.62);
+          vec3 cerulean   = vec3(0.29,  0.56,  0.84);
+          vec3 skyCyan    = vec3(0.56,  0.80,  0.94);
+          vec3 creamLight = vec3(0.95,  0.96,  0.80);
+
+          // Markaziy girdob yaqinida yorqinroq oq-ko'k lentalar
+          float dSwirl1 = length((p - vec2(0.47, 0.68)) * vec2(1.0, 1.15));
+          float dSwirl2 = length((p - vec2(0.675, 0.565)) * vec2(1.0, 1.15));
+          float swirlGlow = exp(-dSwirl1 * dSwirl1 * 12.0) * 0.85 + exp(-dSwirl2 * dSwirl2 * 22.0) * 0.65;
+
+          float bandVal = 0.5 + 0.5 * ribbon;
+          vec3 skyCol = mix(prussian, cobalt, smoothstep(0.10, 0.55, bandVal));
+          skyCol = mix(skyCol, cerulean, smoothstep(0.42, 0.82, bandVal * (0.72 + 0.28 * dash)));
+          skyCol = mix(skyCol, skyCyan, smoothstep(0.68, 0.96, bandVal) * (0.45 + 0.55 * swirlGlow));
+          skyCol = mix(skyCol, creamLight, smoothstep(0.84, 0.99, bandVal) * swirlGlow * 0.78);
+
+          // 2. O'NG UFQDAGI YORQIN SARIQ-KREM TO'LQIN (tog'lar ustidan ko'tariluvchi nur)
+          float horizonCenterY = 0.29 + 0.25 * smoothstep(0.52, 1.0, p.x) + 0.03 * sin(p.x * 11.0 - t * 0.6);
+          float horizonBand = exp(-pow((p.y - horizonCenterY) / 0.085, 2.0)) * smoothstep(0.32, 0.72, p.x);
+          float hStripes = 0.5 + 0.5 * sin((p.y - horizonCenterY) * 85.0 + sin(p.x * 16.0 - t * 1.1) * 2.5);
+          vec3 horizonYellow = mix(vec3(0.85, 0.86, 0.45), vec3(1.0, 0.96, 0.72), hStripes);
+          skyCol = mix(skyCol, horizonYellow, horizonBand * (0.55 + 0.45 * hStripes));
+
+          // Sichqoncha tekkanda tungi oltin uchqun effekti
+          if (u_pointer.z > 0.01) {
+            float pd = length((p - u_pointer.xy) * vec2(1.26, 1.0));
+            float pGlow = exp(-pd * pd * 65.0) * u_pointer.z;
+            skyCol = mix(skyCol, vec3(1.0, 0.92, 0.55), pGlow * 0.65);
+          }
+
+          vec3 col = skyCol;
+          float isStarRegion = 0.0;
+
+          // 3. YULDUZLAR (Asl asardagi barcha asosiy yulduzlar aniq koordinatalarda)
+          vec3 starCore  = vec3(1.00, 0.99, 0.88);
+          vec3 starGold  = vec3(0.98, 0.85, 0.34);
+          vec3 venusHalo = vec3(0.96, 0.93, 0.68);
+
+          // Venera (sarv daraxti yonidagi eng yirik yorqin yulduz)
+          vec4 st;
+          st = evalStar(p, vec2(0.335, 0.495), 0.095, starCore, venusHalo, 0.5, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // Yuqori chap yulduz (sarv uchi yonida)
+          st = evalStar(p, vec2(0.225, 0.925), 0.056, starCore, starGold, 1.7, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // Yuqori o'ng-markaz yulduz (girdob va oy orasida)
+          st = evalStar(p, vec2(0.705, 0.845), 0.060, starCore, starGold, 2.9, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // O'rta chap yulduz (Venera ustida)
+          st = evalStar(p, vec2(0.315, 0.730), 0.042, starCore, starGold, 4.1, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // Chap chet yulduzlari
+          st = evalStar(p, vec2(0.118, 0.545), 0.044, starCore, starGold, 5.2, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          st = evalStar(p, vec2(0.032, 0.575), 0.036, starCore, venusHalo, 0.9, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // Qo'shimcha mayda osmon yulduzlari
+          st = evalStar(p, vec2(0.435, 0.895), 0.032, starCore, starGold, 3.4, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          st = evalStar(p, vec2(0.600, 0.940), 0.030, starCore, starGold, 2.1, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          st = evalStar(p, vec2(0.775, 0.695), 0.030, starCore, venusHalo, 4.8, t, angle, isStarRegion);
+          col = mix(col, st.rgb, st.a);
+
+          // 4. KATTA YARIM OY (Yuqori o'ng burchak)
+          vec4 moon = evalMoon(p, t, angle, isStarRegion);
+          col = mix(col, moon.rgb, moon.a);
+
+          // 5. TOG' TIZMALARI (Alpilles)
+          float bh = backHillHeight(p.x);
+          float fh = frontHillHeight(p.x);
+
+          if (p.y < bh) {
+            // Tog' yonbag'ri bo'ylab qiya oquvchi ko'k cho'tkalar
+            float slope = (backHillHeight(p.x + 0.01) - bh) / 0.01;
+            angle = atan(slope, 1.0);
+            float hillWave = 0.5 + 0.5 * sin((bh - p.y) * 90.0 + sin(p.x * 22.0) * 1.8);
+            vec3 hillDark = vec3(0.07, 0.13, 0.30);
+            vec3 hillMid  = vec3(0.16, 0.29, 0.55);
+            vec3 hillRim  = vec3(0.50, 0.72, 0.92);
+
+            vec3 hCol = mix(hillDark, hillMid, hillWave * 0.75);
+            // Tog' tepasidagi yorqin ko'k-oq qirra chizig'i
+            float rim = smoothstep(0.022, 0.0, bh - p.y);
+            hCol = mix(hCol, hillRim, rim * 0.85);
+            col = hCol;
+            isStarRegion = 0.0;
+          }
+
+          if (p.y < fh) {
+            float slope2 = (frontHillHeight(p.x + 0.01) - fh) / 0.01;
+            angle = atan(slope2, 1.0);
+            float fWave = 0.5 + 0.5 * sin((fh - p.y) * 75.0 + cos(p.x * 18.0) * 2.0);
+            vec3 deepHill = vec3(0.045, 0.08, 0.20);
+            vec3 midHill  = vec3(0.11, 0.20, 0.40);
+            vec3 fRim     = vec3(0.30, 0.48, 0.72);
+            col = mix(deepHill, midHill, fWave * 0.7);
+            col = mix(col, fRim, smoothstep(0.014, 0.0, fh - p.y) * 0.65);
+          }
+
+          // 6. QISHLOQ VA CHERKOV MINORASI
+          vec4 village = evalVillage(p, t, angle);
+          col = mix(col, village.rgb, village.a);
+
+          // 7. OLD PLANDAGI SARV DARAXTI (Eng ustki qatlam)
+          vec4 cypress = evalCypress(p, t, angle);
+          col = mix(col, cypress.rgb, cypress.a);
+
+          // Palitra rejimini qo'llash
+          col = applyPalette(col, u_palette);
+
+          // ASCII belgisi qalinligi (luminance + daraxt/tog' teksturasi uchun minimal zichlik)
+          float luma = dot(col, vec3(0.299, 0.587, 0.114));
+          // To'q qismlarda ham (masalan sarv daraxti) ASCII belgilar ko'rinib turishi uchun zichlikni muvozanatlashtiramiz
+          float weight = clamp(0.24 + luma * 0.86 + isStarRegion * 0.15 + cypress.a * 0.25, 0.08, 0.999);
+
+          outColor = col;
+          outAngle = angle;
+          outWeight = weight;
+        }
+
+        void main() {
+          // Har bir ASCII katakchasining markaziy koordinatasini hisoblash
+          vec2 cellIdx = floor(v_uv * u_grid);
+          vec2 cellCenter = (cellIdx + 0.5) / u_grid;
+          vec2 cellLocal = fract(v_uv * u_grid);
+
+          vec3 col;
+          float angle;
+          float weight;
+          evaluatePainting(cellCenter, u_time, col, angle, weight);
+
+          // 1. Yo'nalishga mos qatorni tanlash (0: -, 1: /, 2: |, 3: \)
+          float dirRow = floor(mod((angle / 3.14159265) * 4.0 + 0.5, 4.0));
+
+          // 2. Zichlik/yorqinlikka mos ustunni tanlash (0 .. 15)
+          float glyphCol = floor(clamp(weight * 15.99, 0.0, 15.0));
+
+          // 3. Atlas teksturasidan aniq kesib olish (Y o'qi yuqoridan pastga moslangan)
+          float sampleX = (glyphCol + 0.20 + cellLocal.x * 0.60) / 16.0;
+          float sampleY = (dirRow + 0.08 + (1.0 - cellLocal.y) * 0.84) / 4.0;
+          float glyphAlpha = texture2D(u_atlas, vec2(sampleX, sampleY)).a;
+
+          // ASCII harfini tiniq va kontrastli qilish
+          glyphAlpha = smoothstep(0.18, 0.68, glyphAlpha);
+
+          // Fon va ASCII belgisi rangini aralashtirish
+          // Moybo'yoq fonida (u_bgTint > 0) ranglar chuqurligi yanada aniq ko'rinadi
+          vec3 bgCol = col * u_bgTint;
+          // Yorqinroq belgi rangi — ko'zga aniq va tiniq ko'rinishi uchun
+          vec3 fgCol = clamp(col * 1.24 + vec3(0.025), 0.0, 1.0);
+
+          vec3 finalCol = mix(bgCol, fgCol, glyphAlpha);
+
+          // Juda engil burchak vinyetkasi (galereya chuqurligi uchun)
+          vec2 vDist = (v_uv - 0.5) * vec2(1.15, 1.0);
+          float vignette = 1.0 - dot(vDist, vDist) * 0.22;
+          finalCol *= vignette;
+
+          gl_FragColor = vec4(finalCol, 1.0);
+        }
+      `;
+
+      // -----------------------------------------------------------------------
+      // 5. WEBGL DASTURINI ISHGA TUSHIRISH
+      // -----------------------------------------------------------------------
+      let gl = null;
+      let program = null;
+      let uniforms = {};
+      let fallbackCtx = null;
+
+      function compileShader(glCtx, type, src) {
+        const sh = glCtx.createShader(type);
+        glCtx.shaderSource(sh, src);
+        glCtx.compileShader(sh);
+        if (!glCtx.getShaderParameter(sh, glCtx.COMPILE_STATUS)) {
+          const err = glCtx.getShaderInfoLog(sh);
+          glCtx.deleteShader(sh);
+          throw new Error('Shader compile error: ' + err);
+        }
+        return sh;
+      }
+
+      function initWebGL() {
+        try {
+          gl = canvas.getContext('webgl', {
+            antialias: false,
+            alpha: false,
+            preserveDrawingBuffer: true, // PNG saqlash va matn nusxalash uchun zarur
+            powerPreference: 'high-performance'
+          });
+          if (!gl) return false;
+
+          const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
+          const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+
+          program = gl.createProgram();
+          gl.attachShader(program, vs);
+          gl.attachShader(program, fs);
+          gl.linkProgram(program);
+
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            throw new Error('Program link error: ' + gl.getProgramInfoLog(program));
+          }
+
+          gl.useProgram(program);
+
+          // Butun ekranni qoplovchi kvadrat (Full-screen Quad)
+          const buf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+            gl.STATIC_DRAW
+          );
+
+          const posLoc = gl.getAttribLocation(program, 'a_pos');
+          gl.enableVertexAttribArray(posLoc);
+          gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+          // ASCII Glyph Atlas teksturasini yuklash
+          const atlasCanvas = createGlyphAtlasCanvas();
+          const tex = gl.createTexture();
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasCanvas);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+          uniforms = {
+            atlas: gl.getUniformLocation(program, 'u_atlas'),
+            grid: gl.getUniformLocation(program, 'u_grid'),
+            time: gl.getUniformLocation(program, 'u_time'),
+            palette: gl.getUniformLocation(program, 'u_palette'),
+            bgTint: gl.getUniformLocation(program, 'u_bgTint'),
+            pointer: gl.getUniformLocation(program, 'u_pointer')
+          };
+
+          gl.uniform1i(uniforms.atlas, 0);
+          return true;
+        } catch (err) {
+          console.warn('WebGL ishga tushmadi, Canvas 2D zaxira rejimiga o‘tilmoqda:', err);
+          return false;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 6. CANVAS 2D ZAXIRA DVIGATELI (Agar qurilmada WebGL o'chirilgan bo'lsa)
+      // -----------------------------------------------------------------------
+      function initFallback2D() {
+        fallbackCtx = canvas.getContext('2d');
+      }
+
+      function renderFallback2D(t) {
+        if (!fallbackCtx) return;
+        const w = canvas.width;
+        const h = canvas.height;
+        const cols = Math.min(state.cols, 110);
+        const rows = Math.round((cols * 0.6) / (w / h));
+        state.rows = rows;
+
+        const cw = w / cols;
+        const ch = h / rows;
+
+        fallbackCtx.fillStyle = '#040814';
+        fallbackCtx.fillRect(0, 0, w, h);
+        fallbackCtx.font = `700 ${Math.max(8, Math.floor(ch * 0.95))}px "JetBrains Mono", monospace`;
+        fallbackCtx.textAlign = 'center';
+        fallbackCtx.textBaseline = 'middle';
+
+        const chars = '.:-~=+*#%@';
+        for (let r = 0; r < rows; r++) {
+          const v = 1 - (r + 0.5) / rows;
+          for (let c = 0; c < cols; c++) {
+            const u = (c + 0.5) / cols;
+            // Soddalashtirilgan Yulduzli Tun zaxira renderi
+            const dMoon = Math.hypot((u - 0.89) * 1.26, v - 0.87);
+            const dVenus = Math.hypot((u - 0.34) * 1.26, v - 0.50);
+            const dSwirl = Math.hypot(u - 0.47, v - 0.68);
+            const wave = Math.sin(v * 20 + Math.sin(u * 8 + t) * 2 + Math.exp(-dSwirl * dSwirl * 16) * 8);
+
+            let R = 25, G = 75, B = 165, chIdx = Math.floor((0.5 + 0.5 * wave) * 7);
+            if (dMoon < 0.13) { R = 255; G = 215; B = 60; chIdx = 9; }
+            else if (dVenus < 0.08) { R = 255; G = 248; B = 195; chIdx = 8; }
+            else if (u < 0.24 && Math.abs(u - 0.18) < 0.08 * (1 - v * 0.85)) {
+              R = 25; G = 45; B = 28; chIdx = 6;
+            } else if (v < 0.24 + 0.05 * Math.sin(u * 6)) {
+              R = 18; G = 35; B = 80; chIdx = 4;
             }
 
-            draw() {
-                ctx.fillStyle = this.color;
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-                ctx.fill();
-            }
+            fallbackCtx.fillStyle = `rgb(${R},${G},${B})`;
+            fallbackCtx.fillText(chars[chIdx], (c + 0.5) * cw, (r + 0.5) * ch);
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 7. O'LCHAMNI MOSLASH (RESPONSIVE HIGH-DPI RESIZE)
+      // -----------------------------------------------------------------------
+      function resizeCanvas() {
+        const rect = canvasWrapper.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 3); // Ultra HD 240 uchun maksimal tiniqlik
+
+        canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+
+        // Monospace belgi nisbati (width/height ≈ 0.60) ga mos qatorlar soni
+        const aspect = canvas.width / canvas.height;
+        state.rows = Math.max(30, Math.round((state.cols * 0.60) / aspect));
+
+        if (gl) {
+          gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 8. ASOSIY 60 FPS ANIMATSIYA TSIKLI
+      // -----------------------------------------------------------------------
+      function renderFrame(now) {
+        const dt = Math.min((now - state.lastFrameTime) / 1000, 0.05);
+        state.lastFrameTime = now;
+
+        if (state.playing) {
+          state.time += dt * state.speed;
         }
 
-        for (let i = 0; i < particleCount; i++) {
-            particles.push(new BrushStroke());
+        // Sichqoncha/teginish kuchi yumshoq so'nib boradi
+        state.pointer.strength *= Math.pow(0.08, dt);
+
+        if (gl) {
+          gl.uniform2f(uniforms.grid, state.cols, state.rows);
+          gl.uniform1f(uniforms.time, state.time);
+          gl.uniform1f(uniforms.palette, state.paletteMode);
+          gl.uniform1f(uniforms.bgTint, state.bgTint);
+          gl.uniform4f(
+            uniforms.pointer,
+            state.pointer.x,
+            state.pointer.y,
+            state.pointer.strength,
+            state.time
+          );
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        } else {
+          renderFallback2D(state.time);
         }
 
-        function drawStarsAndMoon(time) {
-            stars.forEach(star => {
-                const pulse = Math.sin(time * 0.003) * 4;
-                
-                // Yulduz atrofidagi nur halqalari
-                for (let i = 3; i > 0; i--) {
-                    ctx.beginPath();
-                    ctx.arc(star.x, star.y, star.r + (i * 12) + pulse, 0, Math.PI * 2);
-                    ctx.strokeStyle = star.color;
-                    ctx.globalAlpha = 0.15;
-                    ctx.lineWidth = 4;
-                    ctx.stroke();
-                }
-                ctx.globalAlpha = 1;
+        requestAnimationFrame(renderFrame);
+      }
 
-                // Asosiy yulduz yoki yarim oy
-                ctx.beginPath();
-                ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
-                ctx.fillStyle = star.color;
-                ctx.fill();
+      // -----------------------------------------------------------------------
+      // 9. INTERAKTIV SICHQONCHA VA SENSOR (TOUCH) BOSHQARUVI
+      // -----------------------------------------------------------------------
+      function updatePointer(clientX, clientY, boost) {
+        const rect = canvas.getBoundingClientRect();
+        const u = (clientX - rect.left) / rect.width;
+        const v = 1.0 - (clientY - rect.top) / rect.height; // GLSL UV (0 = past, 1 = tepa)
+        state.pointer.x = Math.max(0, Math.min(1, u));
+        state.pointer.y = Math.max(0, Math.min(1, v));
+        state.pointer.strength = Math.min(1.0, Math.max(state.pointer.strength, boost));
+      }
 
-                if (star.isMoon) {
-                    ctx.beginPath();
-                    ctx.arc(star.x - 14, star.y - 6, star.r * 0.85, 0, Math.PI * 2);
-                    ctx.fillStyle = '#0b132b';
-                    ctx.fill();
-                }
-            });
+      canvas.addEventListener('mousemove', (e) => {
+        updatePointer(e.clientX, e.clientY, 0.75);
+      });
+
+      canvas.addEventListener('mousedown', (e) => {
+        updatePointer(e.clientX, e.clientY, 1.0);
+      });
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+          updatePointer(e.touches[0].clientX, e.touches[0].clientY, 1.0);
         }
+      }, { passive: true });
 
-        function drawForeground() {
-            // Tog'lar va qishloq silueti
-            ctx.fillStyle = '#090d16';
-            ctx.beginPath();
-            ctx.moveTo(0, canvas.height * 0.85);
-            ctx.quadraticCurveTo(canvas.width * 0.3, canvas.height * 0.75, canvas.width * 0.6, canvas.height * 0.82);
-            ctx.quadraticCurveTo(canvas.width * 0.85, canvas.height * 0.7, canvas.width, canvas.height * 0.78);
-            ctx.lineTo(canvas.width, canvas.height);
-            ctx.lineTo(0, canvas.height);
-            ctx.fill();
-
-            // Chap tomondagi sarv (kiparis) daraxti
-            ctx.fillStyle = '#05080f';
-            ctx.beginPath();
-            ctx.moveTo(canvas.width * 0.12, canvas.height);
-            ctx.quadraticCurveTo(canvas.width * 0.10, canvas.height * 0.5, canvas.width * 0.16, canvas.height * 0.15);
-            ctx.quadraticCurveTo(canvas.width * 0.21, canvas.height * 0.55, canvas.width * 0.23, canvas.height);
-            ctx.fill();
+      canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+          updatePointer(e.touches[0].clientX, e.touches[0].clientY, 0.95);
         }
+      }, { passive: true });
 
-        function animate(time) {
-            // Shtrix izlari qolishi uchun yarim shaffof fon
-            ctx.fillStyle = 'rgba(11, 19, 43, 0.08)';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // -----------------------------------------------------------------------
+      // 10. ISHGA TUSHIRISH (WINDOW LOAD + FONTS READY)
+      // -----------------------------------------------------------------------
+      window.addEventListener('resize', resizeCanvas);
 
-            particles.forEach(p => {
-                p.update();
-                p.draw();
-            });
+      window.onload = function () {
+        const start = () => {
+          const webglOk = initWebGL();
+          if (!webglOk) {
+            initFallback2D();
+          }
+          resizeCanvas();
+          requestAnimationFrame(renderFrame);
+        };
 
-            drawStarsAndMoon(time);
-            drawForeground();
-
-            requestAnimationFrame(animate);
+        // JetBrains Mono shrifti yuklangach atlasni maksimal tiniqlikda chizish
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(start).catch(start);
+        } else {
+          start();
         }
-
-        window.addEventListener('resize', () => {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
-        });
-
-        animate(0);
-    </script>
+      };
+    })();
+  </script>
 </body>
 </html>
